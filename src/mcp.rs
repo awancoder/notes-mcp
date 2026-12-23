@@ -5,6 +5,70 @@ use crate::bridge::UiBridge;
 use crate::todo;
 use crate::workspace::Workspace;
 
+/// What an agent must know to write notes that Awan Notes renders correctly. Sent once in the `initialize` reply (`instructions`);
+/// keep it in step with the awan-notes skill (apps/web/assets/skills/awan-notes/SKILL.md) and the Chat AI prompt.
+const FORMAT_GUIDE: &str = r###"Awan Notes notes are GitHub Flavored Markdown with a few app-specific blocks. Follow these formats exactly; unknown lines make a card show as plain code.
+
+Text: **bold**, *italic*, ~~strike~~, <u>underline</u> (no Markdown for it), `inline code`, fenced code with a language, > quote, --- rule, lists with "- " and "1. ", tasks "- [ ]" and "- [x]", hard line break = two trailing spaces. Tags are #name inside text. Dates are ISO (2026-12-21). Do not add a "# Title" heading: the file name is the title.
+Tables: GFM pipe tables; line break inside a cell is <br>, literal pipe is \|. HTML <table> with colspan/rowspan only when cells are merged.
+Links: notes use [Label](relative/path.md) (%20 for spaces); other files [name.pdf](./name.pdf); never write new [[wikilinks]]. Images ![alt|300|center](path) (width px and left/center/right optional; default is half width). YouTube: ![Title](https://www.youtube.com/watch?v=ID).
+Properties: simple YAML front matter between --- lines at the very top (key: value, lists [a, b], true/false, YYYY-MM-DD); never change existing front matter unasked.
+
+Cards (each in its own fence with blank lines around; never two in one fence; never imitate a card with headings or lists):
+```awan-recipe
+@title: Bakso Sapi
+@servings: 6
+@prep: 20
+@cook: 30
+@level: easy
+ingredients:
+- 500 gr | daging sapi giling
+## Kuah
+- 1 liter | air
+steps:
+1. Campur dan uleni adonan.
+2. Bulatkan dan rebus sampai mengapung.
+tips:
+- Pakai air es agar kenyal.
+```
+awan-recipe: header keys each at most once: @title, @servings (1-99), @prep and @cook (whole minutes, no unit), @level (easy|medium|hard), optional @width. Sections ingredients:, steps:, tips: (each once). Ingredient "- amount | name" or "- name", "## Group" starts a group, no "|" inside amount or name. A recipe request ALWAYS uses awan-recipe, never awan-card.
+awan-card: optional "@title: ..." then free "Name: value" lines (text, list [a, b], number, true/false, ISO date). Not for recipes.
+awan-bio: one "key: value" per line; keys only full_name, nickname (list), relationship (list), birth_place, birth_date, phone (list), email (list), address, occupation, website, notes. Personal data: create only when asked.
+awan-map: one JSON object {"locations":[{"name":"Monas","latitude":-6.1754,"longitude":106.8272,"visited":false,"notes":""}]}; only "locations" (and optional "width" 20-100) at top level; each place only name, latitude, longitude (numbers), google_maps_url (text or null), marker_color (#rrggbb), visited, notes.
+awan-canvas: one valid JSON object {"v":1,"height":380,"items":[{"id":"a1","x":20,"y":24,"w":340,"content":"**Idea**\n\n- one"}]}; v is 1, height 220-2400, w 160-2400, unique ids, content is Markdown as a JSON string.
+Diagram (flowchart): a fence whose language is mermaid, standard Mermaid text that GitHub and Obsidian draw too. Flowchart: first line "flowchart TD" (or LR, RL, BT; "graph" also works), then nodes and links, for example A[Start] --> B{Choice}, B -->|Yes| C[Do it], B -->|No| D((End)). Shapes: A[box] A(rounded) A([stadium]) A[[subroutine]] A[(database)] A((circle)) A{decision} A{{hexagon}}; text with symbols goes in quotes A["like this"], line break <br/>. Links: --> --- -.-> ==> with a label |text| or -- text -->; chains A --> B --> C; subgraph id [Title] ... end; classDef/style with fill, stroke, color. A line that cannot be read makes the diagram show as code. Other kinds go in the same ```mermaid fence, the first line names the kind, and only these forms are drawn:
+- stateDiagram-v2: [*] --> Idle, Idle --> Active : label, state "Long name" as id, state X <<choice>>, state X { ... }.
+- sequenceDiagram: participant A as Alice, A->>B: text (also -->>, ->, -->, -x, -)), A->>+B: text and B-->>-A: text, Note over A,B: text, blocks loop X / alt X + else Y / opt / par + and / break / critical + option closed by end, autonumber.
+- classDiagram: class Name { +String field  +method() void }, <<interface>> inside, relations A <|-- B, A *-- B, A o-- B, A --> B, A -- B, A ..> B, A <|.. B (spaces around the arrow, optional "1" counts and : label).
+- erDiagram: A ||--o{ B : label (ends ||, |o or o|, }| or |{, }o or o{; -- solid, .. dashed), entity blocks A { string name PK }.
+- requirementDiagram: requirement name { id: 1 text: t risk: high verifymethod: test } (also functionalRequirement, interfaceRequirement, performanceRequirement, physicalRequirement, designConstraint), element name { type: x }, a - satisfies -> b (contains, copies, derives, satisfies, verifies, refines, traces).
+- C4Context, C4Container, C4Component: Person(id, "Label", "Descr"), System, System_Ext, SystemDb, Container(id, "Label", "Tech", "Descr"), Component, System_Boundary(id, "Label") { ... }, Rel(a, b, "label", "tech"), title X.
+- block-beta: columns 3, a["Label"] b:2 space, block:id:2 ... end, a --> b.
+- architecture-beta: group id(cloud)[Label], service id(database)[Label] in group (icons cloud, database, disk, internet, server), links a:R -- L:b (sides T B L R, < and > for arrows).
+- gantt: dateFormat YYYY-MM-DD, title X, section X, tasks Name :done, id, 2026-01-05, 5d or Name :after id, 3d (tags done, active, crit, milestone; durations in d or w).
+- timeline: title X, section X, 2024 : event : event.
+- journey: title X, section X, Task: 5: Actor, Actor (score 1 to 5).
+- kanban: columns id[Title] with cards indented under them id[Text] @{ assigned: 'x', ticket: 'y', priority: 'High' }.
+- mindmap: indentation tree with one root such as root((text)); shapes id[text] id(text) id((text)) id))text(( id)text( id{{text}}; icons ::icon(name) allowed, no classes.
+- pie: pie showData, title X, "Label" : 40.
+- quadrantChart: title, x-axis Low --> High, y-axis Low --> High, quadrant-1 to quadrant-4 text, Point: [0.3, 0.6].
+- xychart-beta (or xychart-beta horizontal): title "X", x-axis "Title" [a, b, c], y-axis "Title" 0 --> 100, bar [1, 2, 3], line [1, 2, 3].
+- radar-beta: title, axis a["A"], b["B"], c["C"], curve x["Name"]{1, 2, 3}, max 100, min 0, ticks 5, graticule circle or polygon, showLegend true or false.
+- treemap-beta: quoted names with indentation, leaves "Leaf": 12.
+- sankey-beta: lines source,target,value (a "%% source,target,value" comment first).
+- packet-beta: title X, 0-15: "Field", 16: "Flag".
+- gitGraph: commit, commit id: "x" tag: "v1" type: HIGHLIGHT, branch name, checkout name, merge name, cherry-pick id: "x".
+- Extra syntax that is read: gantt after a b (several ids), packet +16: "Field" (relative bits), architecture junction id, class note for Class "text", state note right of X : text, mindmap ::icon(name), quadrant Point:::cls: [x, y] radius: 9 and classDef cls color: #ff3300, treemap "Name":::cls and classDef cls fill:#f96,stroke:#333;, block shapes id(("x")) id[("x")] id<["x"]>(down) and style id fill:#969, flowchart Id@{ shape: cyl, label: "Text" }.
+- usecase-beta: actor A("Name"), Case("Text"), systemBoundary "Name" ... end, A --> Case, A -- "label" --> B.
+- venn-beta: title "X", set A["Label"]:10, union A,B["Label"], text id["Text"] under a set or union, style A fill:skyblue.
+- ishikawa-beta: first line is the problem, then indented categories and causes.
+- cynefin-beta: title X, complex / complicated / clear / chaotic / confusion followed by quoted items, complex --> complicated : "label".
+- treeview-beta: indented names (a trailing / marks a folder).
+- json, yaml, eventmodeling, wardley-beta, railroad-beta (also railroad-ebnf-beta, railroad-abnf-beta, railroad-peg-beta): only drawn and edited as code; write the official Mermaid syntax.
+For any kind a title goes in front matter and the visual editor keeps its own data in the single "%% awan-layout" line. A line "%% awan-layout {...}" at the end stores positions dragged in the app: leave it exactly as it is when editing a diagram, and never write one yourself. A diagram title goes in Mermaid front matter inside the fence (three dashes, "title: Name", three dashes, then the flowchart line); the app shows it as the diagram name ("Flowchart" when there is none). Other front matter keys or other comments make the app edit that diagram as code only.
+awan-todo: "list: <list id>" (+ optional "done: hide") shows a live To-Do list; the id is the list file name in .awantodo without .md. Tasks are not stored in the note; use the todo_* tools for them.
+awan-encrypted and "awan-encrypted:" values are encrypted text: never read, guess, copy, rewrite or create them."###;
+
 // Tools that change files. In read-only mode (`--read-only`) they are hidden from the tool list and refused.
 const WRITE_TOOLS: [&str; 8] = [
     "create_note",
@@ -87,6 +151,7 @@ pub async fn handle_request(
                     "tools": { "listChanged": false },
                     "resources": { "subscribe": false, "listChanged": false }
                 },
+                "instructions": FORMAT_GUIDE,
                 "serverInfo": {
                     "name": "awan-notes-mcp",
                     "version": env!("CARGO_PKG_VERSION")
@@ -353,7 +418,7 @@ fn all_tool_definitions() -> Value {
         },
         {
             "name": "create_note",
-            "description": "Create a new Markdown note on disk and update .awannotes/notes.json metadata.",
+            "description": "Create a new Markdown note on disk and update .awannotes/notes.json metadata. Awan Notes renders fenced blocks as cards (awan-recipe, awan-card, awan-bio, awan-map, awan-canvas) and ```mermaid flowcharts as diagrams; copy their formats exactly from the server instructions and never invent keys, because an unknown line turns the whole card into plain code.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -366,7 +431,7 @@ fn all_tool_definitions() -> Value {
         },
         {
             "name": "update_note",
-            "description": "Replace, append to, or prepend to an existing Markdown note on disk.",
+            "description": "Replace, append to, or prepend to an existing Markdown note on disk. Awan Notes renders fenced blocks as cards: for a recipe use ```awan-recipe with header lines @title, @servings (1-99), @prep and @cook (whole minutes), @level (easy|medium|hard), then sections 'ingredients:' ('- amount | name', '## Group' for groups), 'steps:' ('1. text') and 'tips:' ('- text'); never invent other keys (unknown lines make the block show as plain code). Other blocks: awan-card (@title then 'Name: value' lines), awan-bio, awan-map (JSON). Full formats are in the awan-notes skill.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
