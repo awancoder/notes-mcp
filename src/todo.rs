@@ -803,6 +803,154 @@ pub fn create_list(root: &Path, name: &str, color: Option<&str>, group: Option<&
     }))
 }
 
+// Finds the exclusive end line of a task block (task line plus any indented note lines under it).
+fn task_block_end(lines: &[String], tasks: &[Task], position: usize) -> usize {
+    let start = tasks[position].line;
+    let limit = if position + 1 < tasks.len() {
+        tasks[position + 1].line
+    } else {
+        lines.len()
+    };
+    let mut end = limit;
+    while end > start + 1 && lines[end - 1].trim().is_empty() {
+        end -= 1;
+    }
+    end
+}
+
+pub fn update_task(
+    root: &Path,
+    list_key: &str,
+    index: Option<usize>,
+    title_match: Option<&str>,
+    new_title: Option<&str>,
+    priority: Option<&str>,
+    due: Option<&str>,
+    important: Option<bool>,
+    notes: Option<&str>,
+) -> Result<Value, String> {
+    let parsed_title = match new_title.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(t) => Some(clean_title(t)?),
+        None => None,
+    };
+    let parsed_priority = match priority.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty()) {
+        None => None,
+        Some(p) if PRIORITIES.contains(&p.as_str()) => Some(p),
+        Some(p) => return Err(format!("Unknown priority '{p}'. Use none, low, medium or high.")),
+    };
+    let parsed_due = match due {
+        None => None,
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Some(String::new())
+            } else {
+                check_stamp(trimmed, "'due'")?;
+                Some(trimmed.to_string())
+            }
+        }
+    };
+
+    let entries = read_entries(root)?;
+    let list = find_list(&entries, list_key)?;
+    let mut summary = Value::Null;
+
+    edit_file(&list.path, |norm| {
+        let tasks = parse_tasks(norm);
+        let position = pick_task(&tasks, index, title_match)?;
+        let task = &tasks[position];
+        let mut lines: Vec<String> = norm.split('\n').map(str::to_string).collect();
+        let end = task_block_end(&lines, &tasks, position);
+
+        let next_title = parsed_title.clone().unwrap_or_else(|| task.title.clone());
+        let next_priority = parsed_priority.clone().unwrap_or_else(|| task.priority.clone());
+        let next_due = parsed_due.clone().unwrap_or_else(|| task.due.clone());
+        let next_important = important.unwrap_or(task.important);
+        let next_notes_owned = match notes {
+            Some(n) => n.to_string(),
+            None => task.notes.clone(),
+        };
+        let next_notes_opt = if next_notes_owned.trim().is_empty() {
+            None
+        } else {
+            Some(next_notes_owned.as_str())
+        };
+
+        let mut replacement = build_task_lines(
+            &next_title,
+            &next_priority,
+            &next_due,
+            next_important,
+            next_notes_opt,
+        );
+        if task.done {
+            if let Some(first) = replacement.first_mut() {
+                let body = first.strip_prefix("- [ ] ").unwrap_or(first.as_str());
+                *first = if task.done_at.is_empty() {
+                    format!("- [x] {body}")
+                } else {
+                    format!("- [x] {body} [done:: {}]", task.done_at)
+                };
+            }
+        }
+
+        lines.splice(task.line..end, replacement);
+        summary = json!({
+            "list": { "id": list.id, "name": list.name },
+            "index": position + 1,
+            "title": next_title,
+            "priority": next_priority,
+            "due": opt(&next_due),
+            "important": next_important,
+            "done": task.done,
+            "updated": true
+        });
+        Ok(Some(lines.join("\n")))
+    })?;
+
+    Ok(summary)
+}
+
+pub fn delete_task(
+    root: &Path,
+    list_key: &str,
+    index: Option<usize>,
+    title_match: Option<&str>,
+) -> Result<Value, String> {
+    let entries = read_entries(root)?;
+    let list = find_list(&entries, list_key)?;
+    let mut summary = Value::Null;
+
+    edit_file(&list.path, |norm| {
+        let tasks = parse_tasks(norm);
+        let position = pick_task(&tasks, index, title_match)?;
+        let task = &tasks[position];
+        let mut lines: Vec<String> = norm.split('\n').map(str::to_string).collect();
+        let end = task_block_end(&lines, &tasks, position);
+        lines.drain(task.line..end);
+        summary = json!({
+            "list": { "id": list.id, "name": list.name },
+            "index": position + 1,
+            "deleted_title": task.title,
+            "deleted": true
+        });
+        Ok(Some(lines.join("\n")))
+    })?;
+
+    Ok(summary)
+}
+
+pub fn delete_list(root: &Path, list_key: &str) -> Result<Value, String> {
+    let entries = read_entries(root)?;
+    let list = find_list(&entries, list_key)?;
+    fs::remove_file(&list.path).map_err(|e| format!("Could not delete list '{}': {e}", list.name))?;
+    Ok(json!({
+        "deleted": true,
+        "id": list.id,
+        "name": list.name
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

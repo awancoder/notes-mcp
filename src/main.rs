@@ -1,8 +1,10 @@
-// The tool list is one large json! literal (21 tools), which needs more than the default macro recursion depth.
-#![recursion_limit = "256"]
+// The tool list is one large json! literal (30 tools), which needs more than the default macro recursion depth.
+#![recursion_limit = "512"]
 
 mod bridge;
+mod links;
 mod mcp;
+mod settings;
 mod todo;
 mod workspace;
 

@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::bridge::UiBridge;
+use crate::links;
+use crate::settings;
 use crate::todo;
 use crate::workspace::Workspace;
 
@@ -70,7 +72,7 @@ awan-todo: "list: <list id>" (+ optional "done: hide") shows a live To-Do list; 
 awan-encrypted and "awan-encrypted:" values are encrypted text: never read, guess, copy, rewrite or create them."###;
 
 // Tools that change files. In read-only mode (`--read-only`) they are hidden from the tool list and refused.
-const WRITE_TOOLS: [&str; 8] = [
+const WRITE_TOOLS: [&str; 15] = [
     "create_note",
     "update_note",
     "patch_note",
@@ -78,7 +80,14 @@ const WRITE_TOOLS: [&str; 8] = [
     "move_note",
     "todo_add_task",
     "todo_set_done",
+    "todo_update_task",
+    "todo_delete_task",
     "todo_create_list",
+    "todo_delete_list",
+    "links_create",
+    "links_update",
+    "links_delete",
+    "settings_update",
 ];
 
 fn is_write_tool(name: &str) -> bool {
@@ -350,6 +359,67 @@ async fn call_tool(
             let group = args.get("group").and_then(Value::as_str);
             todo::create_list(workspace.root(), name, color, group)
         }
+        "todo_update_task" => {
+            let list = require_str(args, "list")?;
+            let index = args.get("index").and_then(Value::as_u64).map(|n| n as usize);
+            let title = args.get("title").and_then(Value::as_str);
+            let new_title = args.get("new_title").and_then(Value::as_str);
+            let priority = args.get("priority").and_then(Value::as_str);
+            let due = args.get("due").and_then(Value::as_str);
+            let important = args.get("important").and_then(Value::as_bool);
+            let notes = args.get("notes").and_then(Value::as_str);
+            todo::update_task(
+                workspace.root(),
+                list,
+                index,
+                title,
+                new_title,
+                priority,
+                due,
+                important,
+                notes,
+            )
+        }
+        "todo_delete_task" => {
+            let list = require_str(args, "list")?;
+            let index = args.get("index").and_then(Value::as_u64).map(|n| n as usize);
+            let title = args.get("title").and_then(Value::as_str);
+            todo::delete_task(workspace.root(), list, index, title)
+        }
+        "todo_delete_list" => {
+            let list = require_str(args, "list")?;
+            todo::delete_list(workspace.root(), list)
+        }
+        // Links (.awanlinks)
+        "links_list" => {
+            let query = args.get("query").and_then(Value::as_str);
+            let status = args.get("status").and_then(Value::as_str);
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50).min(200) as usize;
+            links::list_links(workspace.root(), query, status, limit)
+        }
+        "links_create" => {
+            let title = args.get("title").and_then(Value::as_str);
+            let url = args.get("url").and_then(Value::as_str);
+            let description = args.get("description").and_then(Value::as_str);
+            let note = args.get("note").and_then(Value::as_str);
+            let status = args.get("status").and_then(Value::as_str);
+            links::create_link(workspace.root(), title, url, description, note, status)
+        }
+        "links_update" => {
+            let id = require_str(args, "id")?;
+            let title = args.get("title").and_then(Value::as_str);
+            let description = args.get("description").and_then(Value::as_str);
+            let status = args.get("status").and_then(Value::as_str);
+            let note = args.get("note").and_then(Value::as_str);
+            links::update_link(workspace.root(), id, title, description, status, note)
+        }
+        "links_delete" => {
+            let id = require_str(args, "id")?;
+            links::delete_link(workspace.root(), id)
+        }
+        // Workspace settings (.awannotes/settings.json)
+        "settings_get" => settings::get_settings(workspace.root()),
+        "settings_update" => settings::update_settings(workspace.root(), args),
         // Live UI control tools via WebSocket bridge
         "ui_get_state" => bridge.call_ui("get_state", json!({})).await,
         "ui_open_note" => {
@@ -612,6 +682,130 @@ fn all_tool_definitions() -> Value {
                     "group": { "type": "string", "description": "Optional existing group id or name." }
                 },
                 "required": ["name"]
+            }
+        },
+        {
+            "name": "todo_update_task",
+            "description": "Update an existing task's title, priority, due date, importance, or notes inside a To-Do list.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "list": { "type": "string", "description": "List id or name." },
+                    "index": { "type": "integer", "description": "1-based task index from todo_get_tasks." },
+                    "title": { "type": "string", "description": "Current task title to match when index is not provided." },
+                    "new_title": { "type": "string", "description": "Optional replacement title." },
+                    "priority": { "type": "string", "enum": ["none", "low", "medium", "high"], "description": "Optional new priority." },
+                    "due": { "type": "string", "description": "Optional due date (YYYY-MM-DD or YYYY-MM-DD HH:MM), or empty string to clear." },
+                    "important": { "type": "boolean", "description": "Optional importance flag." },
+                    "notes": { "type": "string", "description": "Optional task notes (empty string clears notes)." }
+                },
+                "required": ["list"]
+            }
+        },
+        {
+            "name": "todo_delete_task",
+            "description": "Permanently delete a task from a To-Do list. Confirm with the user before deleting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "list": { "type": "string", "description": "List id or name." },
+                    "index": { "type": "integer", "description": "1-based task index from todo_get_tasks." },
+                    "title": { "type": "string", "description": "Task title to match when index is not provided." }
+                },
+                "required": ["list"]
+            }
+        },
+        {
+            "name": "todo_delete_list",
+            "description": "Permanently delete a To-Do list file and all tasks inside it. Confirm with the user before deleting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "list": { "type": "string", "description": "List id or name to delete." }
+                },
+                "required": ["list"]
+            }
+        },
+        {
+            "name": "links_list",
+            "description": "List or search saved links in .awanlinks/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Optional keyword filter across title, url, source, description, and note." },
+                    "status": { "type": "string", "enum": ["all", "open", "closed"], "description": "Filter by link status (default: all)." },
+                    "limit": { "type": "integer", "description": "Maximum number of links to return (default: 50, max: 200)." }
+                }
+            }
+        },
+        {
+            "name": "links_create",
+            "description": "Create a new saved link in .awanlinks/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Title of the saved link." },
+                    "url": { "type": "string", "description": "Optional URL of the link." },
+                    "description": { "type": "string", "description": "Optional short description." },
+                    "note": { "type": "string", "description": "Optional personal note stored under ## Note." },
+                    "status": { "type": "string", "enum": ["open", "closed"], "description": "Initial status (default: open)." }
+                }
+            }
+        },
+        {
+            "name": "links_update",
+            "description": "Update an existing saved link (title, description, status, or note) in .awanlinks/.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Link id from links_list." },
+                    "title": { "type": "string", "description": "Optional new title." },
+                    "description": { "type": "string", "description": "Optional new description." },
+                    "status": { "type": "string", "enum": ["open", "closed"], "description": "Optional new status." },
+                    "note": { "type": "string", "description": "Optional new personal note." }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "links_delete",
+            "description": "Permanently delete a saved link from .awanlinks/. Confirm with the user before deleting.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Link id from links_list." }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "settings_get",
+            "description": "Read workspace settings from .awannotes/settings.json (API keys and secrets are never exposed).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "settings_update",
+            "description": "Update workspace settings in .awannotes/settings.json (API keys and secrets cannot be modified here).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "language": { "type": "string", "enum": ["en", "id"], "description": "UI language." },
+                    "fontSize": { "type": "integer", "description": "Editor font size in px (12 to 24)." },
+                    "lineHeight": { "type": "integer", "description": "Editor line height percentage (60 to 240)." },
+                    "readableWidth": { "type": "boolean", "description": "Limit editor line width for readability." },
+                    "wrap": { "type": "boolean", "description": "Wrap long lines in editor." },
+                    "spellcheck": { "type": "boolean", "description": "Enable browser spellcheck in editor." },
+                    "showToolbar": { "type": "boolean", "description": "Show editor formatting toolbar." },
+                    "defaultList": { "type": "boolean", "description": "Use list view by default on Home." },
+                    "showHomePreview": { "type": "boolean", "description": "Show note preview excerpts on Home." },
+                    "aiProvider": { "type": "string", "enum": ["claude", "deepseek"], "description": "Active AI chat provider." },
+                    "claudeModel": { "type": "string", "description": "Claude model identifier." },
+                    "deepseekModel": { "type": "string", "description": "DeepSeek model identifier." },
+                    "deepseekBaseUrl": { "type": "string", "description": "DeepSeek API base URL (https:// or http://localhost)." }
+                }
             }
         }
     ])
