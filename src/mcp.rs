@@ -59,7 +59,7 @@ Diagram (flowchart): a fence whose language is mermaid, standard Mermaid text th
 - treemap-beta: quoted names with indentation, leaves "Leaf": 12.
 - sankey-beta: lines source,target,value (a "%% source,target,value" comment first).
 - packet-beta: title X, 0-15: "Field", 16: "Flag".
-- gitGraph: commit, commit id: "x" tag: "v1" type: HIGHLIGHT, branch name, checkout name, merge name, cherry-pick id: "x".
+- gitGraph: commit, commit id: "x" tag: "v1" type: HIGHLIGHT, branch name, checkout name, merge name, cherry-pick id: "x".
 - Extra syntax that is read: gantt after a b (several ids), packet +16: "Field" (relative bits), architecture junction id, class note for Class "text", state note right of X : text, mindmap ::icon(name), quadrant Point:::cls: [x, y] radius: 9 and classDef cls color: #ff3300, treemap "Name":::cls and classDef cls fill:#f96,stroke:#333;, block shapes id(("x")) id[("x")] id<["x"]>(down) and style id fill:#969, flowchart Id@{ shape: cyl, label: "Text" }.
 - usecase-beta: actor A("Name"), Case("Text"), systemBoundary "Name" ... end, A --> Case, A -- "label" --> B.
 - venn-beta: title "X", set A["Label"]:10, union A,B["Label"], text id["Text"] under a set or union, style A fill:skyblue.
